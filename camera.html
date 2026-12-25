@@ -1,0 +1,131 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>People Counter</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101c27;color:#eef5f8;font:15px system-ui,sans-serif}main{max-width:1200px;margin:auto;padding:24px}h1{margin:0;font-size:26px}header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}p{color:#a9becb;line-height:1.6}button,input{font:inherit;padding:10px 13px;border-radius:8px;border:1px solid #446272}button{background:#1d8479;color:#fff;cursor:pointer;font-weight:700}button:disabled{opacity:.45;cursor:default}input{background:#142936;color:white;min-width:0;width:100%}.secondary{background:#253b4b}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:20px 0}.stat,aside{background:#1b2c3a;border:1px solid #314b5d;border-radius:12px;padding:16px}.stat span{display:block;color:#a9becb;font-size:13px}.stat strong{display:block;font-size:32px;margin-top:5px}.layout{display:grid;grid-template-columns:minmax(0,2fr) minmax(250px,1fr);gap:14px}.stage{position:relative;align-self:start;background:#050b11;border-radius:12px;overflow:hidden;aspect-ratio:16/9}video{display:block;width:100%;height:100%;object-fit:contain}canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}.person{border-top:1px solid #314b5d;padding:12px 0;display:grid;gap:8px}.person small{color:#a9becb}.person button{width:100%}h2{margin:0 0 12px;font-size:18px}.line{display:flex;gap:8px}.line button{width:auto;white-space:nowrap}#connection{color:#83dfc0}#status{min-height:24px}.warn{color:#ffce8a}@media(max-width:760px){.layout{grid-template-columns:1fr}main{padding:14px}.stat{padding:10px}.stat strong{font-size:25px}}
+</style></head><body><main>
+<header><div><h1>People Counter</h1><p>人物ID・名前の紐付け</p></div><div><button id="start" disabled>カメラ開始</button> <button class="secondary" id="stop" disabled>停止</button></div></header>
+<div id="connection" role="status">GAS接続を確認しています…</div><p id="status" role="status">カメラを開始するには、管理画面から開いてください。</p>
+<div class="stats"><div class="stat"><span>画面内の人数</span><strong id="current">0</strong></div><div class="stat"><span>累計検出ID数</span><strong id="total">0</strong></div><div class="stat"><span>未保存イベント</span><strong id="pending">0</strong></div></div>
+<div class="layout"><div class="stage" id="stage"><video id="video" autoplay muted playsinline></video><canvas id="overlay"></canvas></div><aside><h2>検出中の人物</h2><p>映像の枠と同じIDを選び、名前を入力して登録してください。</p><div id="persons"><p>人物が検出されると表示されます。</p></div></aside></div>
+<p class="warn">顔認証ではありません。人物が重なったり、画面外に出たりするとIDが変わることがあります。名前を目視で確認してください。</p>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), video=$('video'), canvas=$('overlay'), ctx=canvas.getContext('2d');
+const params=new URLSearchParams(location.hash.slice(1)), parent=params.get('parent'), nonce=params.get('nonce');
+const parentOK=typeof parent==='string' && /^https:\/\/([a-z0-9-]+\.)*googleusercontent\.com$|^https:\/\/script\.google\.com$/i.test(parent);
+const session=crypto.randomUUID();
+let connected=false, queue=[], inFlight=false, model, stream, running=false, generation=0, tracks=[], next=1, total=0;
+const cards=new Map();
+function send(data){if(parentOK&&window.opener)window.opener.postMessage({...data,nonce},parent);}
+function hello(){if(!connected)send({type:'hello'});}
+hello();setInterval(hello,1500);
+window.addEventListener('message',e=>{
+  if(e.origin!==parent || e.source!==window.opener || !e.data || e.data.nonce!==nonce)return;
+  if(e.data.type==='ready'){connected=true;$('connection').textContent='GAS接続済み';if(!running)$('start').disabled=false;}
+  if(e.data.type==='ack'){const set=new Set(e.data.ids||[]);queue=queue.filter(r=>!set.has(r.id));inFlight=false;$('pending').textContent=queue.length;$('connection').textContent='GAS保存済み';}
+  if(e.data.type==='error'){inFlight=false;$('connection').textContent='保存エラー：'+e.data.message+'（再試行します）';}
+});
+let lastTry=0;
+setInterval(()=>{
+  if(!queue.length||!connected||!window.opener||window.opener.closed)return;
+  if(inFlight&&Date.now()-lastTry<30000)return;
+  inFlight=true;lastTry=Date.now();send({type:'events',events:queue.slice(0,50)});
+},1200);
+window.addEventListener('beforeunload',e=>{if(queue.length||running){e.preventDefault();e.returnValue='';}});
+function count(){return tracks.filter(t=>t.confirmed&&t.visible).length;}
+function addEvent(t,kind){
+  queue.push({id:crypto.randomUUID(),session,track:t.id,name:t.name,kind,current:count(),total,time:Date.now()});
+  $('pending').textContent=queue.length;
+}
+function center(b){return [b[0]+b[2]/2,b[1]+b[3]/2];}
+function distance(a,b){const x=center(a),y=center(b);return Math.hypot(x[0]-y[0],x[1]-y[1]);}
+function overlap(a,b){const x=Math.max(0,Math.min(a[0]+a[2],b[0]+b[2])-Math.max(a[0],b[0])),y=Math.max(0,Math.min(a[1]+a[3],b[1]+b[3])-Math.max(a[1],b[1]));return x*y/(a[2]*a[3]+b[2]*b[3]-x*y);}
+function update(detections){
+  const now=performance.now(), candidates=[], usedT=new Set(),usedD=new Set(), events=[];
+  tracks.forEach((t,i)=>{
+    if(now-t.last>1800)return;
+    detections.forEach((d,j)=>{
+      const dist=distance(t.box,d.bbox), limit=Math.max(50,Math.hypot(t.box[2],t.box[3])*.42);
+      const iou=overlap(t.box,d.bbox);
+      if(dist<limit || iou>.15)candidates.push({i,j,cost:dist/limit-iou});
+    });
+  });
+  candidates.sort((a,b)=>a.cost-b.cost);
+  tracks.forEach(t=>t.visible=false);
+  for(const {i,j} of candidates){
+    if(usedT.has(i)||usedD.has(j))continue;
+    usedT.add(i);usedD.add(j);
+    const t=tracks[i];t.box=detections[j].bbox;t.score=detections[j].score;t.visible=true;t.last=now;t.hits++;
+    if(!t.confirmed&&t.hits>=2){t.confirmed=true;t.id='P'+next++;total++;events.push([t,'検出']);}
+  }
+  detections.forEach((d,j)=>{if(!usedD.has(j))tracks.push({box:d.bbox,score:d.score,last:now,hits:1,visible:true,confirmed:false,name:''});});
+  tracks=tracks.filter(t=>{
+    if(now-t.last<=1800)return true;
+    if(t.confirmed)events.push([t,'退出']);return false;
+  });
+  events.forEach(([t,k])=>addEvent(t,k));
+  render();
+}
+function render(){
+  $('current').textContent=count();$('total').textContent=total;
+  const rect=canvas.getBoundingClientRect(), w=video.videoWidth,h=video.videoHeight;
+  if(rect.width&&rect.height&&w&&h){
+    canvas.width=Math.round(rect.width);canvas.height=Math.round(rect.height);
+    const scale=Math.min(rect.width/w,rect.height/h), ox=(rect.width-w*scale)/2,oy=(rect.height-h*scale)/2;
+    for(const t of tracks.filter(t=>t.visible)){
+      const [x,y,bw,bh]=t.box.map(v=>v*scale), xx=x+ox, yy=y+oy,label=t.confirmed?t.id+(t.name?' '+t.name:''):'確認中';
+      ctx.strokeStyle=t.confirmed?'#50e3ab':'#ffce8a';ctx.lineWidth=2;ctx.strokeRect(xx,yy,bw,bh);
+      ctx.font='bold 14px system-ui';const tw=ctx.measureText(label).width+12,ty=Math.max(0,yy-23);
+      ctx.fillStyle=t.confirmed?'#136956':'#78541c';ctx.fillRect(xx,ty,tw,22);ctx.fillStyle='#fff';ctx.fillText(label,xx+6,ty+16);
+    }
+  }
+  const active=tracks.filter(t=>t.confirmed);
+  for(const [id,card] of cards)if(!active.some(t=>t.id===id)){card.el.remove();cards.delete(id);}
+  if(active.length===0){$('persons').textContent='人物が検出されると表示されます。';cards.clear();return;}
+  if(!cards.size)$('persons').textContent='';
+  for(const t of active){
+    let card=cards.get(t.id);
+    if(!card){
+      const el=document.createElement('div');el.className='person';
+      const title=document.createElement('strong'),state=document.createElement('small'),row=document.createElement('div');row.className='line';
+      const input=document.createElement('input');input.placeholder='氏名またはニックネーム';input.maxLength=60;input.value=t.name;input.setAttribute('aria-label',t.id+'の名前');
+      const save=document.createElement('button');save.textContent='登録';
+      const register=()=>{if(!t.visible||!t.confirmed)return;const name=input.value.trim();if(!name)return;t.name=name;addEvent(t,'名前登録');render();};
+      save.onclick=register;input.onkeydown=e=>{if(e.key==='Enter')register();};
+      row.append(input,save);el.append(title,state,row);$('persons').append(el);card={el,title,state,save,input};cards.set(t.id,card);
+    }
+    card.title.textContent=t.id+(t.name?' ｜ '+t.name:'');
+    card.state.textContent=t.visible?'認識中 '+Math.round(t.score*100)+'%':'一時的に見失いました';
+    card.save.disabled=!t.visible;
+  }
+}
+async function loop(g){
+  if(!running||g!==generation)return;
+  try{
+    const p=await model.detect(video,30,.55);
+    if(!running||g!==generation)return;
+    update(p.filter(d=>d.class==='person'&&d.score>=.55));
+    setTimeout(()=>loop(g),180);
+  }catch(e){$('status').textContent='認識エラー：'+e.message;stopCamera();}
+}
+$('start').onclick=async()=>{
+  if(running)return;
+  $('start').disabled=true;$('status').textContent='AIモデル・USBカメラを準備しています…';
+  try{
+    if(!navigator.mediaDevices?.getUserMedia)throw new Error('HTTPSで開いてください。');
+    stream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1280},height:{ideal:720}},audio:false});
+    video.srcObject=stream;await video.play();model=model||await cocoSsd.load({base:'lite_mobilenet_v2'});
+    running=true;generation++;$('stop').disabled=false;$('status').textContent='人物を認識しています。';
+    loop(generation);
+  }catch(e){if(stream)stream.getTracks().forEach(t=>t.stop());video.srcObject=null;$('start').disabled=false;$('status').textContent='開始できません：'+e.message;}
+};
+function stopCamera(){
+  running=false;generation++;if(stream)stream.getTracks().forEach(t=>t.stop());
+  video.srcObject=null;const old=tracks.filter(t=>t.confirmed);tracks=[];old.forEach(t=>addEvent(t,'追跡終了'));
+  ctx.clearRect(0,0,canvas.width,canvas.height);render();$('start').disabled=!connected;$('stop').disabled=true;$('status').textContent='停止しました。未保存イベントが0になるまでお待ちください。';
+}
+$('stop').onclick=stopCamera;
+</script></body></html>
