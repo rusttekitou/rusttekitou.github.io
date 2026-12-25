@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>People Counter V2</title>
+<title>People Counter V3</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#101c27;color:#eef5f8;font:15px system-ui,sans-serif}main{max-width:1200px;margin:auto;padding:24px}h1{margin:0;font-size:26px}header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}p{color:#a9becb;line-height:1.6}button,input{font:inherit;padding:10px 13px;border-radius:8px;border:1px solid #446272}button{background:#13756a;color:white;cursor:pointer;font-weight:700}button:disabled{opacity:.45;cursor:default}input[type=text]{background:#142936;color:white;min-width:0;width:100%}.secondary{background:#263b4b}.danger{background:#663534}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:20px 0}.stat,aside,section{background:#1b2c3a;border:1px solid #314b5d;border-radius:12px;padding:16px}.stat span{display:block;color:#a9becb;font-size:13px}.stat strong{display:block;font-size:32px;margin-top:5px}.layout{display:grid;grid-template-columns:minmax(0,2fr) minmax(280px,1fr);gap:14px}.stage{position:relative;align-self:start;background:#050b11;border-radius:12px;overflow:hidden;aspect-ratio:16/9}video{display:block;width:100%;height:100%;object-fit:contain}canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}.person,.saved{border-top:1px solid #314b5d;padding:12px 0;display:grid;gap:8px}.person small,.saved small{color:#a9becb}h2{margin:0 0 12px;font-size:18px}.line{display:flex;gap:8px;align-items:center}.line button{white-space:nowrap}.saved{display:flex;align-items:center;justify-content:space-between}#connection{color:#83dfc0}#status{min-height:24px}.warn{color:#ffce8a}section{margin-top:16px}label{display:block;line-height:1.5}input[type=checkbox]{margin-right:6px}.mini{font-size:13px;color:#a9becb}#faceStatus{font-size:13px;color:#a9becb}@media(max-width:760px){.layout{grid-template-columns:1fr}main{padding:14px}.stat{padding:10px}.stat strong{font-size:25px}}
 </style>
 </head>
 <body>
 <main>
-<header><div><h1>People Counter V2</h1><p>人物認識・登録者の自動照合</p></div><div><button id="start" disabled>カメラ開始</button> <button class="secondary" id="stop" disabled>停止</button></div></header>
+<header><div><h1>People Counter V3</h1><p>人物認識・登録者の自動照合</p></div><div><button id="start" disabled>カメラ開始</button> <button class="secondary" id="stop" disabled>停止</button></div></header>
 <div id="connection" role="status">GAS接続を確認しています…</div>
 <p id="status" role="status">GAS管理画面から開いてください。</p>
 <p id="faceStatus" role="status">顔照合モデル：未起動</p>
@@ -20,7 +20,7 @@
 <aside><h2>検出中の人物</h2><p>名前を入力し、本人の了承を確認したうえで「顔を登録」を押してください。</p><div id="persons"><p>待機中</p></div></aside>
 </div>
 <section><h2>このPCの登録者</h2>
-<label><input type="checkbox" id="auto" checked>登録済みの人物を自動照合する</label>
+<label><input type="checkbox" id="auto" checked>登録済みの人物を自動照合する</label><label><input type="checkbox" id="learn">本人の了承を得て、高信頼の顔特徴を自動補強する（任意）</label>
 <label><input type="checkbox" id="consent">登録する本人から顔特徴データの保存・照合について了承を得ました</label>
 <p class="mini">登録情報はこのブラウザのローカルストレージに保存します。顔画像そのものは保存しません。氏名と顔特徴量は同じブラウザ・同じサイトの他のプログラムから参照される可能性があるため、共用PCでは使用しないでください。</p>
 <div id="registry"></div>
@@ -37,7 +37,9 @@ const $=id=>document.getElementById(id),video=$('video'),canvas=$('overlay'),ctx
 const params=new URLSearchParams(location.hash.slice(1)),parent=params.get('parent'),nonce=params.get('nonce');
 const parentOK=typeof parent==='string'&&/^https:\/\/([a-z0-9-]+\.)*googleusercontent\.com$|^https:\/\/script\.google\.com$/i.test(parent);
 const session=crypto.randomUUID(),STORAGE='people-counter-v2-enrolled',MODEL_URL='https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/model';
-const MATCH_LIMIT=.43,MARGIN=.055,MIN_SAMPLES=3;
+const MATCH_LIMIT=.54,MARGIN=.065,MIN_SAMPLES=3,LEARN_LIMIT=.40,MAX_SAMPLES=16;
+const frame=document.createElement("canvas"),frameCtx=frame.getContext("2d",{willReadFrequently:true});
+let lastUpdate=0,frameInterval=600;
 let connected=false,queue=[],inFlight=false,model,stream,running=false,starting=false,generation=0,tracks=[],next=1,total=0,faceReady=false,faceLoad=null,people=[],storageOK=true;
 const cards=new Map();
 try {
@@ -45,17 +47,18 @@ try {
  if(Array.isArray(raw))people=raw.filter(p=>typeof p.name==='string'&&Array.isArray(p.samples)&&p.samples.length>=MIN_SAMPLES&&p.samples.every(v=>Array.isArray(v)&&v.length===128&&v.every(Number.isFinite))).slice(0,100);
 }catch(e){storageOK=false;$('faceStatus').textContent='登録データを読み込めません。';}
 function persist(nextPeople){try{localStorage.setItem(STORAGE,JSON.stringify(nextPeople));people=nextPeople;storageOK=true;renderRegistry();return true;}catch(e){alert('登録情報を保存できませんでした。ブラウザの設定を確認してください。');return false;}}
+function knownCode(name){let h=2166136261;for(const c of name){h=Math.imul(h^c.charCodeAt(0),16777619);}return 'R-'+(h>>>0).toString(36).toUpperCase();}
 function renderRegistry(){
  const box=$('registry');box.replaceChildren();
  if(!people.length){const p=document.createElement('p');p.textContent='登録者はまだいません。';box.append(p);}
- for(const person of people){const row=document.createElement('div');row.className='saved';const name=document.createElement('strong');name.textContent=person.name;const del=document.createElement('button');del.className='danger';del.textContent='削除';del.onclick=()=>{
+ for(const person of people){const row=document.createElement('div');row.className='saved';const name=document.createElement('strong');name.textContent=person.name+' ｜ '+knownCode(person.name)+'（特徴 '+person.samples.length+'件）';const del=document.createElement('button');del.className='danger';del.textContent='削除';del.onclick=()=>{
  if(confirm(person.name+' の顔特徴データを削除しますか？')&&persist(people.filter(p=>p.name!==person.name)))clearAssignments(person.name);
  };row.append(name,del);box.append(row);}
  $('clear').disabled=!people.length;
 }
-function clearAssignments(name){for(const t of tracks){if(t.name&&(!name||t.name===name)){t.name='';t.source='';t.candidate='';t.streak=0;addEvent(t,'名前登録');}}render();}
+function clearAssignments(name){for(const t of tracks){if(t.name&&(!name||t.name===name)){t.name='';t.source='';t.candidate='';t.streak=0;t.votes=[];addEvent(t,'名前登録');}}render();}
 $('clear').onclick=()=>{if(confirm('このPCの登録者をすべて削除しますか？')&&persist([]))clearAssignments();};
-$('auto').onchange=()=>{if(!$('auto').checked){for(const t of tracks){if(t.source==='auto'){t.name='';t.source='';t.candidate='';t.streak=0;addEvent(t,'名前登録');}}render();}};
+$('auto').onchange=()=>{if(!$('auto').checked){for(const t of tracks){if(t.source==='auto'){t.name='';t.source='';t.candidate='';t.streak=0;t.votes=[];addEvent(t,'名前登録');}}render();}};
 renderRegistry();
 function send(data){if(parentOK&&window.opener)window.opener.postMessage({...data,nonce},parent);}
 function hello(){if(!connected)send({type:'hello'});}hello();setInterval(hello,1500);
@@ -80,25 +83,50 @@ function overlap(a,b){const x=Math.max(0,Math.min(a[0]+a[2],b[0]+b[2])-Math.max(
 function descriptorDistance(a,b){let sum=0;for(let i=0;i<128;i++)sum+=(a[i]-b[i])**2;return Math.sqrt(sum);}
 function match(desc){
  if(!$('auto').checked)return null;
- const ranked=people.map(p=>({name:p.name,d:Math.min(...p.samples.map(x=>descriptorDistance(x,desc)))})).sort((a,b)=>a.d-b.d);
- if(!ranked.length||ranked[0].d>MATCH_LIMIT||(ranked[1]&&ranked[1].d-ranked[0].d<MARGIN))return null;
- return ranked[0].name;
+ // Distance to several enrolled descriptors. A single anomalous template must not dominate.
+ const ranked=people.map(p=>{
+   const ds=p.samples.map(x=>descriptorDistance(x,desc)).sort((a,b)=>a-b);
+   return {name:p.name,d:ds[0]*.65+ds[Math.min(1,ds.length-1)]*.35,nearest:ds[0]};
+ }).sort((a,b)=>a.d-b.d);
+ if(!ranked.length)return null;
+ const best=ranked[0],gap=ranked.length>1?ranked[1].d-best.d:Infinity;
+ return {name:best.d<=MATCH_LIMIT&&gap>=MARGIN?best.name:'',d:best.d,gap,nearest:best.nearest};
 }
 function associateFaces(faces,ts){
  const assigned=new Map();
  for(const f of faces){
   const b=f.detection.box,cx=b.x+b.width/2,cy=b.y+b.height/2;
-  if(f.detection.score<.75||b.width<55||b.height<55)continue;
-  const viable=ts.filter(t=>{const[x,y,w,h]=t.box;return cx>=x&&cx<=x+w&&cy>=y&&cy<=y+h*.65;});
-  if(viable.length===1){const t=viable[0];if(assigned.has(t)){assigned.set(t,null);}else{assigned.set(t,Array.from(f.descriptor));}}
+  if(f.detection.score<.65||b.width<42||b.height<42)continue;
+  const viable=ts.map(t=>{
+   const[x,y,w,h]=t.box;
+   const inside=cx>=x-w*.09&&cx<=x+w*1.09&&cy>=y-h*.18&&cy<=y+h*.72;
+   const dx=Math.abs(cx-(x+w/2))/Math.max(w,1),dy=Math.abs(cy-(y+h*.16))/Math.max(h,1);
+   return {t,inside,cost:dx+dy*.8};
+  }).filter(q=>q.inside).sort((a,b)=>a.cost-b.cost);
+  if(viable.length&&(viable.length===1||viable[1].cost-viable[0].cost>.18)){
+   const t=viable[0].t;
+   if(assigned.has(t)){assigned.set(t,null);}else{assigned.set(t,Array.from(f.descriptor));}
+  }
  }
  return assigned;
 }
+function learnSample(t,desc,result){
+ if(!$('learn').checked||!result||result.name!==t.name||result.d>LEARN_LIMIT||result.gap<.10||t.streak<5)return;
+ if(performance.now()-(t.lastLearn||0)<5000)return;
+ const p=people.find(p=>p.name===t.name);if(!p)return;
+ // Retain enrollment anchors; add only a distinct, high-confidence view.
+ if(p.samples.length>=MAX_SAMPLES||p.samples.some(q=>descriptorDistance(q,desc)<.10))return;
+ const nextPeople=people.map(q=>q===p?{...p,samples:p.samples.concat([desc])}:q);
+ if(persist(nextPeople)){t.lastLearn=performance.now();}
+ else{$('learn').checked=false;}
+}
 function update(detections,faces){
  const now=performance.now(),candidates=[],usedT=new Set(),usedD=new Set(),events=[];
+ if(lastUpdate)frameInterval=.75*frameInterval+.25*(now-lastUpdate);lastUpdate=now;
+ const maxGap=Math.max(3500,Math.min(20000,frameInterval*3.5));
  for(const t of tracks)t.visible=false;
  tracks.forEach((t,i)=>{
-  if(now-t.last>2600)return;
+  if(now-t.last>maxGap||t.missing>=3)return;
   detections.forEach((d,j)=>{
    const dist=distance(t.box,d.bbox),limit=Math.max(50,Math.hypot(t.box[2],t.box[3])*.42),iou=overlap(t.box,d.bbox);
    if(dist<limit||iou>.15)candidates.push({i,j,cost:dist/limit-iou});
@@ -107,29 +135,44 @@ function update(detections,faces){
  candidates.sort((a,b)=>a.cost-b.cost);
  for(const {i,j} of candidates){
   if(usedT.has(i)||usedD.has(j))continue;usedT.add(i);usedD.add(j);
-  const t=tracks[i];t.box=detections[j].bbox;t.score=detections[j].score;t.visible=true;t.last=now;t.hits++;
+  const t=tracks[i];t.box=detections[j].bbox;t.score=detections[j].score;t.visible=true;t.last=now;t.hits++;t.missing=0;
   if(!t.confirmed&&t.hits>=2){t.confirmed=true;t.id='P'+next++;total++;events.push([t,'検出']);}
  }
- detections.forEach((d,j)=>{if(!usedD.has(j))tracks.push({box:d.bbox,score:d.score,last:now,hits:1,visible:true,confirmed:false,name:'',source:'',samples:[],candidate:'',streak:0,misses:0});});
- tracks=tracks.filter(t=>{if(now-t.last<=2600)return true;if(t.confirmed)events.push([t,'退出']);return false;});
+ detections.forEach((d,j)=>{if(!usedD.has(j))tracks.push({box:d.bbox,score:d.score,last:now,hits:1,visible:true,confirmed:false,name:'',source:'',samples:[],candidate:'',streak:0,misses:0,missing:0,votes:[],lastDistance:null,lastLearn:0});});
+ tracks=tracks.filter(t=>{if(!t.visible)t.missing=(t.missing||0)+1;if(t.visible||(t.missing<3&&now-t.last<=maxGap))return true;if(t.confirmed)events.push([t,'退出']);return false;});
  // Associate only a clear face that lies within one visible body.
  const live=tracks.filter(t=>t.visible&&t.confirmed),assigned=associateFaces(faces,live);
  for(const t of live){
   const desc=assigned.get(t);
-  if(!desc){t.samples=[];t.candidate='';t.streak=0;if(t.source==='auto'&&t.name&&++t.misses>=2){t.name='';t.source='';t.misses=0;events.push([t,'名前登録']);}continue;}
-  if(t.samples.length&&descriptorDistance(t.samples[t.samples.length-1],desc)>.4){t.samples=[];t.candidate='';t.streak=0;}
-  t.samples.push(desc);t.samples=t.samples.slice(-5);
-  if(t.source==='manual'&&!people.some(p=>p.name===t.name))continue;
-  const candidate=match(desc);
-  if(candidate&&candidate===t.candidate)t.streak++;else{t.candidate=candidate||'';t.streak=candidate?1:0;}
-  if(t.name&&t.source!=='manual'){
-   if(candidate===t.name)t.misses=0;else if(++t.misses>=2){t.name='';t.source='';t.misses=0;events.push([t,'名前登録']);}
+  t.faceVisible=!!desc;
+  if(!desc){
+   t.lastDistance=null;
+   // A brief occlusion must not make a known person unknown. If no face is
+   // visible for several frames, discard old samples and pause matching.
+   t.faceMisses=(t.faceMisses||0)+1;
+   if(t.faceMisses>=3){t.samples=[];t.candidate='';t.streak=0;t.votes=[];}
+   if(t.faceMisses>=6&&t.source==='auto'&&t.name){t.name='';t.source='';events.push([t,'名前登録']);}
+   continue;
+  }
+  t.faceMisses=0;
+  if(t.samples.length&&descriptorDistance(t.samples[t.samples.length-1],desc)>.50){t.samples=[];t.candidate='';t.streak=0;t.votes=[];}
+  t.samples.push(desc);t.samples=t.samples.slice(-8);
+  if(t.source==='manual')continue;
+  const result=match(desc),candidate=result?.name||'';
+  t.lastDistance=result?.d??null;
+  t.votes=(t.votes||[]).concat(candidate).slice(-5);
+  if(candidate&&candidate===t.candidate)t.streak++;else{t.candidate=candidate;t.streak=candidate?1:0;}
+  if(t.name&&t.source==='auto'){
+   if(candidate===t.name){t.misses=0;learnSample(t,desc,result);}
+   else if(candidate&&candidate!==t.name){if(++t.misses>=2){t.name='';t.source='';t.misses=0;events.push([t,'名前登録']);}}
+   else if(++t.misses>=5){t.name='';t.source='';t.misses=0;events.push([t,'名前登録']);}
   }
  }
- // Assign a name only after 3 consistent frames and if it isn't claimed by another active track.
+ // Three matching observations in a rolling window of five, including
+ // the current observation. Never claim the same enrollment for two tracks.
  for(const t of live){
   const n=t.candidate;
-  if(t.streak<3||!n||t.name===n||t.source==='manual')continue;
+  if(!n||t.votes.filter(v=>v===n).length<3||t.name===n||t.source==='manual'||!t.faceVisible)continue;
   if(live.some(o=>o!==t&&(o.name===n||o.candidate===n)))continue;
   t.name=n;t.source='auto';t.misses=0;events.push([t,'名前登録']);
  }
@@ -142,13 +185,13 @@ function enroll(t,input){
  if(!storageOK||!faceReady||!t.visible||t.samples.length<MIN_SAMPLES){alert('正面を向いて、顔の確認が3回以上になるまで待ってください。');return;}
  if(tracks.some(o=>o!==t&&o.visible&&o.name===name)){alert('同じ名前が別の人物に割り当てられています。');return;}
  if(people.length>=100&&!people.some(p=>p.name===name)){alert('登録上限は100名です。');return;}
- const conflicting=people.find(p=>p.name!==name&&t.samples.some(s=>p.samples.some(q=>descriptorDistance(s,q)<MATCH_LIMIT)));
+ const conflicting=people.find(p=>p.name!==name&&t.samples.filter(s=>p.samples.some(q=>descriptorDistance(s,q)<.47)).length>=2);
  if(conflicting){alert('すでに別の名前で登録済みの可能性があります。登録者を確認してください。');return;}
  const existing=people.find(p=>p.name===name);
  if(existing&&!t.samples.some(s=>existing.samples.some(q=>descriptorDistance(s,q)<MATCH_LIMIT))){alert('同じ名前の登録者と一致しません。別の名前を使うか、旧登録を削除してください。');return;}
- const replacement={name,samples:(existing?existing.samples.concat(t.samples):t.samples).slice(-8)};
+ const replacement={name,samples:(existing?existing.samples.concat(t.samples):t.samples).slice(0,MAX_SAMPLES)};
  if(!persist(people.filter(p=>p.name!==name).concat(replacement)))return;
- t.name=name;t.source='auto';t.candidate=name;t.streak=3;t.misses=0;addEvent(t,'名前登録');$('consent').checked=false;render();
+ t.name=name;t.source='auto';t.candidate=name;t.streak=3;t.votes=[name,name,name];t.misses=0;addEvent(t,'名前登録');$('consent').checked=false;render();
 }
 function render(){
  $('current').textContent=count();$('total').textContent=total;
@@ -157,7 +200,7 @@ function render(){
   canvas.width=Math.round(rect.width);canvas.height=Math.round(rect.height);
   const scale=Math.min(rect.width/w,rect.height/h),ox=(rect.width-w*scale)/2,oy=(rect.height-h*scale)/2;
   for(const t of tracks.filter(t=>t.visible)){
-   const[x,y,bw,bh]=t.box.map(v=>v*scale),xx=x+ox,yy=y+oy,label=t.confirmed?t.id+' '+(t.name||'未登録'):'確認中';
+   const[x,y,bw,bh]=t.box.map(v=>v*scale),xx=x+ox,yy=y+oy,label=t.confirmed?(t.name?knownCode(t.name)+' '+t.name:t.id+' 未照合'):'確認中';
    const color=t.name?'#50e3ab':'#ffce8a';ctx.strokeStyle=color;ctx.lineWidth=2;ctx.strokeRect(xx,yy,bw,bh);
    ctx.font='bold 14px system-ui';const tw=ctx.measureText(label).width+12,ty=Math.max(0,yy-23);ctx.fillStyle=t.name?'#136956':'#78541c';ctx.fillRect(xx,ty,tw,22);ctx.fillStyle='#fff';ctx.fillText(label,xx+6,ty+16);
   }
@@ -175,8 +218,8 @@ function render(){
    const manual=document.createElement('button');manual.className='secondary';manual.textContent='今回のみ';manual.onclick=()=>{if(!t.visible)return;const name=input.value.trim();if(!name)return;t.name=name;t.source='manual';addEvent(t,'名前登録');render();};
    row.append(enrollBtn,manual);el.append(title,state,input,row);$('persons').append(el);card={el,title,state,input,enrollBtn,manual};cards.set(t.id,card);
   }
-  card.title.textContent=t.id+' ｜ '+(t.name||'未登録')+(t.source==='auto'&&t.name?'（自動照合）':t.source==='manual'?'（今回のみ）':'');
-  card.state.textContent=t.visible?(faceReady?'顔確認 '+Math.min(MIN_SAMPLES,t.samples.length)+'/'+MIN_SAMPLES:'人物認識中・顔照合未準備'):'一時的に見失いました';
+  card.title.textContent=t.id+' ｜ '+(t.name||'未照合')+(t.source==='auto'&&t.name?'（'+knownCode(t.name)+'）':t.source==='manual'?'（今回のみ）':'');
+  card.state.textContent=t.visible?(faceReady?(t.faceVisible?'顔検出済み・特徴 '+t.samples.length+'件'+(t.lastDistance===null?'':' ｜ 距離 '+t.lastDistance.toFixed(3)):'顔が見えません。正面を向いてください。'):'人物認識中・顔照合未準備'):'一時的に見失いました';
   card.enrollBtn.disabled=!t.visible||!faceReady||t.samples.length<MIN_SAMPLES;card.manual.disabled=!t.visible;
  }
 }
@@ -195,11 +238,14 @@ async function loadFace(){
 async function loop(g){
  if(!running||g!==generation)return;
  try{
-  const p=await model.detect(video,30,.55);if(!running||g!==generation)return;
+  if(!video.videoWidth||!video.videoHeight){setTimeout(()=>loop(g),250);return;}
+  // Both models analyze the exact same frame; prevents box/face misalignment.
+  frame.width=video.videoWidth;frame.height=video.videoHeight;frameCtx.drawImage(video,0,0);
+  const p=await model.detect(frame,30,.50);if(!running||g!==generation)return;
   let faces=[];
-  if(faceReady)try{faces=await faceapi.detectAllFaces(video,new faceapi.TinyFaceDetectorOptions({inputSize:416,scoreThreshold:.65})).withFaceLandmarks().withFaceDescriptors();}catch(e){$('faceStatus').textContent='顔照合エラー：'+e.message;faceReady=false;}
+  if(faceReady)try{faces=await faceapi.detectAllFaces(frame,new faceapi.TinyFaceDetectorOptions({inputSize:512,scoreThreshold:.55})).withFaceLandmarks().withFaceDescriptors();}catch(e){$('faceStatus').textContent='顔照合エラー：'+e.message;faceReady=false;}
   if(!running||g!==generation)return;
-  update(p.filter(d=>d.class==='person'&&d.score>=.55),faces);setTimeout(()=>loop(g),250);
+  update(p.filter(d=>d.class==='person'&&d.score>=.50),faces);setTimeout(()=>loop(g),250);
  }catch(e){stopCamera();$('status').textContent='人物認識エラー：'+e.message;}
 }
 $('start').onclick=async()=>{
@@ -208,7 +254,7 @@ $('start').onclick=async()=>{
   if(!navigator.mediaDevices?.getUserMedia)throw Error('HTTPSで開いてください。');
   stream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1280},height:{ideal:720}},audio:false});video.srcObject=stream;await video.play();
   model=model||await cocoSsd.load({base:'lite_mobilenet_v2'});await loadFace();
-  running=true;generation++;$('stop').disabled=false;$('status').textContent='人物を認識しています。';loop(generation);
+  running=true;generation++;lastUpdate=0;frameInterval=600;$('stop').disabled=false;$('status').textContent='人物を認識しています。';loop(generation);
  }catch(e){if(stream)stream.getTracks().forEach(t=>t.stop());video.srcObject=null;$('start').disabled=false;$('status').textContent='開始できません：'+e.message;}
  finally{starting=false;}
 };
