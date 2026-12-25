@@ -1,131 +1,223 @@
-<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>People Counter</title>
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>People Counter V2</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#101c27;color:#eef5f8;font:15px system-ui,sans-serif}main{max-width:1200px;margin:auto;padding:24px}h1{margin:0;font-size:26px}header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}p{color:#a9becb;line-height:1.6}button,input{font:inherit;padding:10px 13px;border-radius:8px;border:1px solid #446272}button{background:#1d8479;color:#fff;cursor:pointer;font-weight:700}button:disabled{opacity:.45;cursor:default}input{background:#142936;color:white;min-width:0;width:100%}.secondary{background:#253b4b}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:20px 0}.stat,aside{background:#1b2c3a;border:1px solid #314b5d;border-radius:12px;padding:16px}.stat span{display:block;color:#a9becb;font-size:13px}.stat strong{display:block;font-size:32px;margin-top:5px}.layout{display:grid;grid-template-columns:minmax(0,2fr) minmax(250px,1fr);gap:14px}.stage{position:relative;align-self:start;background:#050b11;border-radius:12px;overflow:hidden;aspect-ratio:16/9}video{display:block;width:100%;height:100%;object-fit:contain}canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}.person{border-top:1px solid #314b5d;padding:12px 0;display:grid;gap:8px}.person small{color:#a9becb}.person button{width:100%}h2{margin:0 0 12px;font-size:18px}.line{display:flex;gap:8px}.line button{width:auto;white-space:nowrap}#connection{color:#83dfc0}#status{min-height:24px}.warn{color:#ffce8a}@media(max-width:760px){.layout{grid-template-columns:1fr}main{padding:14px}.stat{padding:10px}.stat strong{font-size:25px}}
-</style></head><body><main>
-<header><div><h1>People Counter</h1><p>人物ID・名前の紐付け</p></div><div><button id="start" disabled>カメラ開始</button> <button class="secondary" id="stop" disabled>停止</button></div></header>
-<div id="connection" role="status">GAS接続を確認しています…</div><p id="status" role="status">カメラを開始するには、管理画面から開いてください。</p>
+*{box-sizing:border-box}body{margin:0;background:#101c27;color:#eef5f8;font:15px system-ui,sans-serif}main{max-width:1200px;margin:auto;padding:24px}h1{margin:0;font-size:26px}header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}p{color:#a9becb;line-height:1.6}button,input{font:inherit;padding:10px 13px;border-radius:8px;border:1px solid #446272}button{background:#13756a;color:white;cursor:pointer;font-weight:700}button:disabled{opacity:.45;cursor:default}input[type=text]{background:#142936;color:white;min-width:0;width:100%}.secondary{background:#263b4b}.danger{background:#663534}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:20px 0}.stat,aside,section{background:#1b2c3a;border:1px solid #314b5d;border-radius:12px;padding:16px}.stat span{display:block;color:#a9becb;font-size:13px}.stat strong{display:block;font-size:32px;margin-top:5px}.layout{display:grid;grid-template-columns:minmax(0,2fr) minmax(280px,1fr);gap:14px}.stage{position:relative;align-self:start;background:#050b11;border-radius:12px;overflow:hidden;aspect-ratio:16/9}video{display:block;width:100%;height:100%;object-fit:contain}canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}.person,.saved{border-top:1px solid #314b5d;padding:12px 0;display:grid;gap:8px}.person small,.saved small{color:#a9becb}h2{margin:0 0 12px;font-size:18px}.line{display:flex;gap:8px;align-items:center}.line button{white-space:nowrap}.saved{display:flex;align-items:center;justify-content:space-between}#connection{color:#83dfc0}#status{min-height:24px}.warn{color:#ffce8a}section{margin-top:16px}label{display:block;line-height:1.5}input[type=checkbox]{margin-right:6px}.mini{font-size:13px;color:#a9becb}#faceStatus{font-size:13px;color:#a9becb}@media(max-width:760px){.layout{grid-template-columns:1fr}main{padding:14px}.stat{padding:10px}.stat strong{font-size:25px}}
+</style>
+</head>
+<body>
+<main>
+<header><div><h1>People Counter V2</h1><p>人物認識・登録者の自動照合</p></div><div><button id="start" disabled>カメラ開始</button> <button class="secondary" id="stop" disabled>停止</button></div></header>
+<div id="connection" role="status">GAS接続を確認しています…</div>
+<p id="status" role="status">GAS管理画面から開いてください。</p>
+<p id="faceStatus" role="status">顔照合モデル：未起動</p>
 <div class="stats"><div class="stat"><span>画面内の人数</span><strong id="current">0</strong></div><div class="stat"><span>累計検出ID数</span><strong id="total">0</strong></div><div class="stat"><span>未保存イベント</span><strong id="pending">0</strong></div></div>
-<div class="layout"><div class="stage" id="stage"><video id="video" autoplay muted playsinline></video><canvas id="overlay"></canvas></div><aside><h2>検出中の人物</h2><p>映像の枠と同じIDを選び、名前を入力して登録してください。</p><div id="persons"><p>人物が検出されると表示されます。</p></div></aside></div>
-<p class="warn">顔認証ではありません。人物が重なったり、画面外に出たりするとIDが変わることがあります。名前を目視で確認してください。</p>
+<div class="layout">
+<div class="stage"><video id="video" autoplay muted playsinline></video><canvas id="overlay"></canvas></div>
+<aside><h2>検出中の人物</h2><p>名前を入力し、本人の了承を確認したうえで「顔を登録」を押してください。</p><div id="persons"><p>待機中</p></div></aside>
+</div>
+<section><h2>このPCの登録者</h2>
+<label><input type="checkbox" id="auto" checked>登録済みの人物を自動照合する</label>
+<label><input type="checkbox" id="consent">登録する本人から顔特徴データの保存・照合について了承を得ました</label>
+<p class="mini">登録情報はこのブラウザのローカルストレージに保存します。顔画像そのものは保存しません。氏名と顔特徴量は同じブラウザ・同じサイトの他のプログラムから参照される可能性があるため、共用PCでは使用しないでください。</p>
+<div id="registry"></div>
+<button id="clear" class="danger">全登録者を削除</button>
+</section>
+<p class="warn">照合は誤る可能性があります。本人確認やアクセス制御の代わりには使用しないでください。不明な人物は無名のIDとして表示します。</p>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/dist/face-api.js"></script>
 <script>
 'use strict';
-const $=id=>document.getElementById(id), video=$('video'), canvas=$('overlay'), ctx=canvas.getContext('2d');
-const params=new URLSearchParams(location.hash.slice(1)), parent=params.get('parent'), nonce=params.get('nonce');
-const parentOK=typeof parent==='string' && /^https:\/\/([a-z0-9-]+\.)*googleusercontent\.com$|^https:\/\/script\.google\.com$/i.test(parent);
-const session=crypto.randomUUID();
-let connected=false, queue=[], inFlight=false, model, stream, running=false, generation=0, tracks=[], next=1, total=0;
+const $=id=>document.getElementById(id),video=$('video'),canvas=$('overlay'),ctx=canvas.getContext('2d');
+const params=new URLSearchParams(location.hash.slice(1)),parent=params.get('parent'),nonce=params.get('nonce');
+const parentOK=typeof parent==='string'&&/^https:\/\/([a-z0-9-]+\.)*googleusercontent\.com$|^https:\/\/script\.google\.com$/i.test(parent);
+const session=crypto.randomUUID(),STORAGE='people-counter-v2-enrolled',MODEL_URL='https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/model';
+const MATCH_LIMIT=.43,MARGIN=.055,MIN_SAMPLES=3;
+let connected=false,queue=[],inFlight=false,model,stream,running=false,starting=false,generation=0,tracks=[],next=1,total=0,faceReady=false,faceLoad=null,people=[],storageOK=true;
 const cards=new Map();
+try {
+ const raw=JSON.parse(localStorage.getItem(STORAGE)||'[]');
+ if(Array.isArray(raw))people=raw.filter(p=>typeof p.name==='string'&&Array.isArray(p.samples)&&p.samples.length>=MIN_SAMPLES&&p.samples.every(v=>Array.isArray(v)&&v.length===128&&v.every(Number.isFinite))).slice(0,100);
+}catch(e){storageOK=false;$('faceStatus').textContent='登録データを読み込めません。';}
+function persist(nextPeople){try{localStorage.setItem(STORAGE,JSON.stringify(nextPeople));people=nextPeople;storageOK=true;renderRegistry();return true;}catch(e){alert('登録情報を保存できませんでした。ブラウザの設定を確認してください。');return false;}}
+function renderRegistry(){
+ const box=$('registry');box.replaceChildren();
+ if(!people.length){const p=document.createElement('p');p.textContent='登録者はまだいません。';box.append(p);}
+ for(const person of people){const row=document.createElement('div');row.className='saved';const name=document.createElement('strong');name.textContent=person.name;const del=document.createElement('button');del.className='danger';del.textContent='削除';del.onclick=()=>{
+ if(confirm(person.name+' の顔特徴データを削除しますか？')&&persist(people.filter(p=>p.name!==person.name)))clearAssignments(person.name);
+ };row.append(name,del);box.append(row);}
+ $('clear').disabled=!people.length;
+}
+function clearAssignments(name){for(const t of tracks){if(t.name&&(!name||t.name===name)){t.name='';t.source='';t.candidate='';t.streak=0;addEvent(t,'名前登録');}}render();}
+$('clear').onclick=()=>{if(confirm('このPCの登録者をすべて削除しますか？')&&persist([]))clearAssignments();};
+$('auto').onchange=()=>{if(!$('auto').checked){for(const t of tracks){if(t.source==='auto'){t.name='';t.source='';t.candidate='';t.streak=0;addEvent(t,'名前登録');}}render();}};
+renderRegistry();
 function send(data){if(parentOK&&window.opener)window.opener.postMessage({...data,nonce},parent);}
-function hello(){if(!connected)send({type:'hello'});}
-hello();setInterval(hello,1500);
+function hello(){if(!connected)send({type:'hello'});}hello();setInterval(hello,1500);
 window.addEventListener('message',e=>{
-  if(e.origin!==parent || e.source!==window.opener || !e.data || e.data.nonce!==nonce)return;
-  if(e.data.type==='ready'){connected=true;$('connection').textContent='GAS接続済み';if(!running)$('start').disabled=false;}
-  if(e.data.type==='ack'){const set=new Set(e.data.ids||[]);queue=queue.filter(r=>!set.has(r.id));inFlight=false;$('pending').textContent=queue.length;$('connection').textContent='GAS保存済み';}
-  if(e.data.type==='error'){inFlight=false;$('connection').textContent='保存エラー：'+e.data.message+'（再試行します）';}
+ if(e.origin!==parent||e.source!==window.opener||!e.data||e.data.nonce!==nonce)return;
+ if(e.data.type==='ready'){connected=true;$('connection').textContent='GAS接続済み';if(!running&&!starting)$('start').disabled=false;}
+ if(e.data.type==='ack'){const set=new Set(e.data.ids||[]);queue=queue.filter(r=>!set.has(r.id));inFlight=false;$('pending').textContent=queue.length;$('connection').textContent='GAS保存済み';}
+ if(e.data.type==='error'){inFlight=false;$('connection').textContent='保存エラー：'+e.data.message+'（再試行）';}
 });
 let lastTry=0;
 setInterval(()=>{
-  if(!queue.length||!connected||!window.opener||window.opener.closed)return;
-  if(inFlight&&Date.now()-lastTry<30000)return;
-  inFlight=true;lastTry=Date.now();send({type:'events',events:queue.slice(0,50)});
+ if(!queue.length||!connected||!window.opener||window.opener.closed)return;
+ if(inFlight&&Date.now()-lastTry<30000)return;
+ inFlight=true;lastTry=Date.now();send({type:'events',events:queue.slice(0,50)});
 },1200);
 window.addEventListener('beforeunload',e=>{if(queue.length||running){e.preventDefault();e.returnValue='';}});
 function count(){return tracks.filter(t=>t.confirmed&&t.visible).length;}
-function addEvent(t,kind){
-  queue.push({id:crypto.randomUUID(),session,track:t.id,name:t.name,kind,current:count(),total,time:Date.now()});
-  $('pending').textContent=queue.length;
-}
-function center(b){return [b[0]+b[2]/2,b[1]+b[3]/2];}
+function addEvent(t,kind){if(!t.confirmed)return;queue.push({id:crypto.randomUUID(),session,track:t.id,name:t.name,kind,current:count(),total,time:Date.now()});$('pending').textContent=queue.length;}
+function center(b){return[b[0]+b[2]/2,b[1]+b[3]/2];}
 function distance(a,b){const x=center(a),y=center(b);return Math.hypot(x[0]-y[0],x[1]-y[1]);}
 function overlap(a,b){const x=Math.max(0,Math.min(a[0]+a[2],b[0]+b[2])-Math.max(a[0],b[0])),y=Math.max(0,Math.min(a[1]+a[3],b[1]+b[3])-Math.max(a[1],b[1]));return x*y/(a[2]*a[3]+b[2]*b[3]-x*y);}
-function update(detections){
-  const now=performance.now(), candidates=[], usedT=new Set(),usedD=new Set(), events=[];
-  tracks.forEach((t,i)=>{
-    if(now-t.last>1800)return;
-    detections.forEach((d,j)=>{
-      const dist=distance(t.box,d.bbox), limit=Math.max(50,Math.hypot(t.box[2],t.box[3])*.42);
-      const iou=overlap(t.box,d.bbox);
-      if(dist<limit || iou>.15)candidates.push({i,j,cost:dist/limit-iou});
-    });
+function descriptorDistance(a,b){let sum=0;for(let i=0;i<128;i++)sum+=(a[i]-b[i])**2;return Math.sqrt(sum);}
+function match(desc){
+ if(!$('auto').checked)return null;
+ const ranked=people.map(p=>({name:p.name,d:Math.min(...p.samples.map(x=>descriptorDistance(x,desc)))})).sort((a,b)=>a.d-b.d);
+ if(!ranked.length||ranked[0].d>MATCH_LIMIT||(ranked[1]&&ranked[1].d-ranked[0].d<MARGIN))return null;
+ return ranked[0].name;
+}
+function associateFaces(faces,ts){
+ const assigned=new Map();
+ for(const f of faces){
+  const b=f.detection.box,cx=b.x+b.width/2,cy=b.y+b.height/2;
+  if(f.detection.score<.75||b.width<55||b.height<55)continue;
+  const viable=ts.filter(t=>{const[x,y,w,h]=t.box;return cx>=x&&cx<=x+w&&cy>=y&&cy<=y+h*.65;});
+  if(viable.length===1){const t=viable[0];if(assigned.has(t)){assigned.set(t,null);}else{assigned.set(t,Array.from(f.descriptor));}}
+ }
+ return assigned;
+}
+function update(detections,faces){
+ const now=performance.now(),candidates=[],usedT=new Set(),usedD=new Set(),events=[];
+ for(const t of tracks)t.visible=false;
+ tracks.forEach((t,i)=>{
+  if(now-t.last>2600)return;
+  detections.forEach((d,j)=>{
+   const dist=distance(t.box,d.bbox),limit=Math.max(50,Math.hypot(t.box[2],t.box[3])*.42),iou=overlap(t.box,d.bbox);
+   if(dist<limit||iou>.15)candidates.push({i,j,cost:dist/limit-iou});
   });
-  candidates.sort((a,b)=>a.cost-b.cost);
-  tracks.forEach(t=>t.visible=false);
-  for(const {i,j} of candidates){
-    if(usedT.has(i)||usedD.has(j))continue;
-    usedT.add(i);usedD.add(j);
-    const t=tracks[i];t.box=detections[j].bbox;t.score=detections[j].score;t.visible=true;t.last=now;t.hits++;
-    if(!t.confirmed&&t.hits>=2){t.confirmed=true;t.id='P'+next++;total++;events.push([t,'検出']);}
+ });
+ candidates.sort((a,b)=>a.cost-b.cost);
+ for(const {i,j} of candidates){
+  if(usedT.has(i)||usedD.has(j))continue;usedT.add(i);usedD.add(j);
+  const t=tracks[i];t.box=detections[j].bbox;t.score=detections[j].score;t.visible=true;t.last=now;t.hits++;
+  if(!t.confirmed&&t.hits>=2){t.confirmed=true;t.id='P'+next++;total++;events.push([t,'検出']);}
+ }
+ detections.forEach((d,j)=>{if(!usedD.has(j))tracks.push({box:d.bbox,score:d.score,last:now,hits:1,visible:true,confirmed:false,name:'',source:'',samples:[],candidate:'',streak:0,misses:0});});
+ tracks=tracks.filter(t=>{if(now-t.last<=2600)return true;if(t.confirmed)events.push([t,'退出']);return false;});
+ // Associate only a clear face that lies within one visible body.
+ const live=tracks.filter(t=>t.visible&&t.confirmed),assigned=associateFaces(faces,live);
+ for(const t of live){
+  const desc=assigned.get(t);
+  if(!desc){t.samples=[];t.candidate='';t.streak=0;if(t.source==='auto'&&t.name&&++t.misses>=2){t.name='';t.source='';t.misses=0;events.push([t,'名前登録']);}continue;}
+  if(t.samples.length&&descriptorDistance(t.samples[t.samples.length-1],desc)>.4){t.samples=[];t.candidate='';t.streak=0;}
+  t.samples.push(desc);t.samples=t.samples.slice(-5);
+  if(t.source==='manual'&&!people.some(p=>p.name===t.name))continue;
+  const candidate=match(desc);
+  if(candidate&&candidate===t.candidate)t.streak++;else{t.candidate=candidate||'';t.streak=candidate?1:0;}
+  if(t.name&&t.source!=='manual'){
+   if(candidate===t.name)t.misses=0;else if(++t.misses>=2){t.name='';t.source='';t.misses=0;events.push([t,'名前登録']);}
   }
-  detections.forEach((d,j)=>{if(!usedD.has(j))tracks.push({box:d.bbox,score:d.score,last:now,hits:1,visible:true,confirmed:false,name:''});});
-  tracks=tracks.filter(t=>{
-    if(now-t.last<=1800)return true;
-    if(t.confirmed)events.push([t,'退出']);return false;
-  });
-  events.forEach(([t,k])=>addEvent(t,k));
-  render();
+ }
+ // Assign a name only after 3 consistent frames and if it isn't claimed by another active track.
+ for(const t of live){
+  const n=t.candidate;
+  if(t.streak<3||!n||t.name===n||t.source==='manual')continue;
+  if(live.some(o=>o!==t&&(o.name===n||o.candidate===n)))continue;
+  t.name=n;t.source='auto';t.misses=0;events.push([t,'名前登録']);
+ }
+ events.forEach(([t,k])=>addEvent(t,k));render();
+}
+function enroll(t,input){
+ const name=input.value.trim().slice(0,60);
+ if(!name){alert('名前を入力してください。');return;}
+ if(!$('consent').checked){alert('登録する方の了承を確認してください。');return;}
+ if(!storageOK||!faceReady||!t.visible||t.samples.length<MIN_SAMPLES){alert('正面を向いて、顔の確認が3回以上になるまで待ってください。');return;}
+ if(tracks.some(o=>o!==t&&o.visible&&o.name===name)){alert('同じ名前が別の人物に割り当てられています。');return;}
+ if(people.length>=100&&!people.some(p=>p.name===name)){alert('登録上限は100名です。');return;}
+ const conflicting=people.find(p=>p.name!==name&&t.samples.some(s=>p.samples.some(q=>descriptorDistance(s,q)<MATCH_LIMIT)));
+ if(conflicting){alert('すでに別の名前で登録済みの可能性があります。登録者を確認してください。');return;}
+ const existing=people.find(p=>p.name===name);
+ if(existing&&!t.samples.some(s=>existing.samples.some(q=>descriptorDistance(s,q)<MATCH_LIMIT))){alert('同じ名前の登録者と一致しません。別の名前を使うか、旧登録を削除してください。');return;}
+ const replacement={name,samples:(existing?existing.samples.concat(t.samples):t.samples).slice(-8)};
+ if(!persist(people.filter(p=>p.name!==name).concat(replacement)))return;
+ t.name=name;t.source='auto';t.candidate=name;t.streak=3;t.misses=0;addEvent(t,'名前登録');$('consent').checked=false;render();
 }
 function render(){
-  $('current').textContent=count();$('total').textContent=total;
-  const rect=canvas.getBoundingClientRect(), w=video.videoWidth,h=video.videoHeight;
-  if(rect.width&&rect.height&&w&&h){
-    canvas.width=Math.round(rect.width);canvas.height=Math.round(rect.height);
-    const scale=Math.min(rect.width/w,rect.height/h), ox=(rect.width-w*scale)/2,oy=(rect.height-h*scale)/2;
-    for(const t of tracks.filter(t=>t.visible)){
-      const [x,y,bw,bh]=t.box.map(v=>v*scale), xx=x+ox, yy=y+oy,label=t.confirmed?t.id+(t.name?' '+t.name:''):'確認中';
-      ctx.strokeStyle=t.confirmed?'#50e3ab':'#ffce8a';ctx.lineWidth=2;ctx.strokeRect(xx,yy,bw,bh);
-      ctx.font='bold 14px system-ui';const tw=ctx.measureText(label).width+12,ty=Math.max(0,yy-23);
-      ctx.fillStyle=t.confirmed?'#136956':'#78541c';ctx.fillRect(xx,ty,tw,22);ctx.fillStyle='#fff';ctx.fillText(label,xx+6,ty+16);
-    }
+ $('current').textContent=count();$('total').textContent=total;
+ const rect=canvas.getBoundingClientRect(),w=video.videoWidth,h=video.videoHeight;
+ if(rect.width&&rect.height&&w&&h){
+  canvas.width=Math.round(rect.width);canvas.height=Math.round(rect.height);
+  const scale=Math.min(rect.width/w,rect.height/h),ox=(rect.width-w*scale)/2,oy=(rect.height-h*scale)/2;
+  for(const t of tracks.filter(t=>t.visible)){
+   const[x,y,bw,bh]=t.box.map(v=>v*scale),xx=x+ox,yy=y+oy,label=t.confirmed?t.id+' '+(t.name||'未登録'):'確認中';
+   const color=t.name?'#50e3ab':'#ffce8a';ctx.strokeStyle=color;ctx.lineWidth=2;ctx.strokeRect(xx,yy,bw,bh);
+   ctx.font='bold 14px system-ui';const tw=ctx.measureText(label).width+12,ty=Math.max(0,yy-23);ctx.fillStyle=t.name?'#136956':'#78541c';ctx.fillRect(xx,ty,tw,22);ctx.fillStyle='#fff';ctx.fillText(label,xx+6,ty+16);
   }
-  const active=tracks.filter(t=>t.confirmed);
-  for(const [id,card] of cards)if(!active.some(t=>t.id===id)){card.el.remove();cards.delete(id);}
-  if(active.length===0){$('persons').textContent='人物が検出されると表示されます。';cards.clear();return;}
-  if(!cards.size)$('persons').textContent='';
-  for(const t of active){
-    let card=cards.get(t.id);
-    if(!card){
-      const el=document.createElement('div');el.className='person';
-      const title=document.createElement('strong'),state=document.createElement('small'),row=document.createElement('div');row.className='line';
-      const input=document.createElement('input');input.placeholder='氏名またはニックネーム';input.maxLength=60;input.value=t.name;input.setAttribute('aria-label',t.id+'の名前');
-      const save=document.createElement('button');save.textContent='登録';
-      const register=()=>{if(!t.visible||!t.confirmed)return;const name=input.value.trim();if(!name)return;t.name=name;addEvent(t,'名前登録');render();};
-      save.onclick=register;input.onkeydown=e=>{if(e.key==='Enter')register();};
-      row.append(input,save);el.append(title,state,row);$('persons').append(el);card={el,title,state,save,input};cards.set(t.id,card);
-    }
-    card.title.textContent=t.id+(t.name?' ｜ '+t.name:'');
-    card.state.textContent=t.visible?'認識中 '+Math.round(t.score*100)+'%':'一時的に見失いました';
-    card.save.disabled=!t.visible;
+ }
+ const active=tracks.filter(t=>t.confirmed);
+ for(const[id,card]of cards)if(!active.some(t=>t.id===id)){card.el.remove();cards.delete(id);}
+ if(!active.length){$('persons').textContent='人物が検出されると表示されます。';cards.clear();return;}
+ if(!cards.size)$('persons').textContent='';
+ for(const t of active){
+  let card=cards.get(t.id);
+  if(!card){
+   const el=document.createElement('div');el.className='person';
+   const title=document.createElement('strong'),state=document.createElement('small'),input=document.createElement('input');input.type='text';input.placeholder='名前を入力';input.maxLength=60;input.setAttribute('aria-label',t.id+'の名前');
+   const row=document.createElement('div');row.className='line';const enrollBtn=document.createElement('button');enrollBtn.textContent='顔を登録';enrollBtn.onclick=()=>enroll(t,input);
+   const manual=document.createElement('button');manual.className='secondary';manual.textContent='今回のみ';manual.onclick=()=>{if(!t.visible)return;const name=input.value.trim();if(!name)return;t.name=name;t.source='manual';addEvent(t,'名前登録');render();};
+   row.append(enrollBtn,manual);el.append(title,state,input,row);$('persons').append(el);card={el,title,state,input,enrollBtn,manual};cards.set(t.id,card);
   }
+  card.title.textContent=t.id+' ｜ '+(t.name||'未登録')+(t.source==='auto'&&t.name?'（自動照合）':t.source==='manual'?'（今回のみ）':'');
+  card.state.textContent=t.visible?(faceReady?'顔確認 '+Math.min(MIN_SAMPLES,t.samples.length)+'/'+MIN_SAMPLES:'人物認識中・顔照合未準備'):'一時的に見失いました';
+  card.enrollBtn.disabled=!t.visible||!faceReady||t.samples.length<MIN_SAMPLES;card.manual.disabled=!t.visible;
+ }
+}
+async function loadFace(){
+ if(faceReady)return;
+ if(faceLoad)return faceLoad;
+ faceLoad=(async()=>{
+  $('faceStatus').textContent='顔照合モデルを読み込み中…';
+  try{if(typeof faceapi==='undefined')throw Error('ライブラリが読み込めません');
+   await Promise.all([faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL)]);
+   faceReady=true;$('faceStatus').textContent='顔照合モデル：準備完了';
+  }catch(e){faceReady=false;$('faceStatus').textContent='顔照合モデルの取得失敗：'+e.message+'（今回のみの名前登録は可能）';}
+ })();
+ await faceLoad;faceLoad=null;
 }
 async function loop(g){
+ if(!running||g!==generation)return;
+ try{
+  const p=await model.detect(video,30,.55);if(!running||g!==generation)return;
+  let faces=[];
+  if(faceReady)try{faces=await faceapi.detectAllFaces(video,new faceapi.TinyFaceDetectorOptions({inputSize:416,scoreThreshold:.65})).withFaceLandmarks().withFaceDescriptors();}catch(e){$('faceStatus').textContent='顔照合エラー：'+e.message;faceReady=false;}
   if(!running||g!==generation)return;
-  try{
-    const p=await model.detect(video,30,.55);
-    if(!running||g!==generation)return;
-    update(p.filter(d=>d.class==='person'&&d.score>=.55));
-    setTimeout(()=>loop(g),180);
-  }catch(e){$('status').textContent='認識エラー：'+e.message;stopCamera();}
+  update(p.filter(d=>d.class==='person'&&d.score>=.55),faces);setTimeout(()=>loop(g),250);
+ }catch(e){stopCamera();$('status').textContent='人物認識エラー：'+e.message;}
 }
 $('start').onclick=async()=>{
-  if(running)return;
-  $('start').disabled=true;$('status').textContent='AIモデル・USBカメラを準備しています…';
-  try{
-    if(!navigator.mediaDevices?.getUserMedia)throw new Error('HTTPSで開いてください。');
-    stream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1280},height:{ideal:720}},audio:false});
-    video.srcObject=stream;await video.play();model=model||await cocoSsd.load({base:'lite_mobilenet_v2'});
-    running=true;generation++;$('stop').disabled=false;$('status').textContent='人物を認識しています。';
-    loop(generation);
-  }catch(e){if(stream)stream.getTracks().forEach(t=>t.stop());video.srcObject=null;$('start').disabled=false;$('status').textContent='開始できません：'+e.message;}
+ if(running||starting)return;starting=true;$('start').disabled=true;$('status').textContent='カメラ・AIモデル準備中…';
+ try{
+  if(!navigator.mediaDevices?.getUserMedia)throw Error('HTTPSで開いてください。');
+  stream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1280},height:{ideal:720}},audio:false});video.srcObject=stream;await video.play();
+  model=model||await cocoSsd.load({base:'lite_mobilenet_v2'});await loadFace();
+  running=true;generation++;$('stop').disabled=false;$('status').textContent='人物を認識しています。';loop(generation);
+ }catch(e){if(stream)stream.getTracks().forEach(t=>t.stop());video.srcObject=null;$('start').disabled=false;$('status').textContent='開始できません：'+e.message;}
+ finally{starting=false;}
 };
 function stopCamera(){
-  running=false;generation++;if(stream)stream.getTracks().forEach(t=>t.stop());
-  video.srcObject=null;const old=tracks.filter(t=>t.confirmed);tracks=[];old.forEach(t=>addEvent(t,'追跡終了'));
-  ctx.clearRect(0,0,canvas.width,canvas.height);render();$('start').disabled=!connected;$('stop').disabled=true;$('status').textContent='停止しました。未保存イベントが0になるまでお待ちください。';
+ running=false;generation++;if(stream)stream.getTracks().forEach(t=>t.stop());video.srcObject=null;
+ const old=tracks.filter(t=>t.confirmed);tracks=[];old.forEach(t=>addEvent(t,'追跡終了'));
+ ctx.clearRect(0,0,canvas.width,canvas.height);render();$('start').disabled=!connected;$('stop').disabled=true;$('status').textContent='停止しました。未保存イベントが0になるまで待ってください。';
 }
 $('stop').onclick=stopCamera;
-</script></body></html>
+</script>
+</body>
+</html>
